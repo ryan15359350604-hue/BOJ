@@ -2,7 +2,7 @@
 
 ## Purpose and current status
 
-The web dashboard retains the structural IS–LM + partially sticky-price model and six.
+The web dashboard retains the structural IS–LM + partially sticky-price model and six
 external shock controls (A1, A2, M, G, expected inflation, beta). Its Policy Response &
 Dynamic Simulation page estimates a **four-variable VAR** from Japanese quarterly data:
 
