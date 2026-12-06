@@ -129,16 +129,17 @@ def make_demo_baseline():
 
 
 def apply_shocks(b, shocks):
-    """Five level % changes and one inflation expectations pp change.
+    """Four level % changes, one inflation expectations pp change, one beta level.
 
-    Beta is a relative percent change (allowed to remain >0 even if >1).
+    Beta is NOT a percentage: shocks['beta'] is the new discount factor itself
+    (e.g. 0.9975 is the baseline). If omitted, beta stays at its baseline value.
     All other proportional shocks must preserve positive levels.
     """
     mult=lambda key: 1.0 + shocks.get(key, 0.0)/100.0
     return replace(b,
         a1=b.a1*mult('a1'), a2=b.a2*mult('a2'),
         money=b.money*mult('money'), g=b.g*mult('g'),
-        beta=b.beta*mult('beta'), pi_e=b.pi_e+shocks.get('pi_e',0.0)/100.0)
+        beta=shocks.get('beta', b.beta), pi_e=b.pi_e+shocks.get('pi_e',0.0)/100.0)
 
 
 def baseline_checks(p, eq):
