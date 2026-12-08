@@ -7,6 +7,7 @@ in separate modules so data calibration requires no interface rewrite.
 from dataclasses import asdict
 from pathlib import Path
 import html
+from string import Template
 
 import numpy as np
 import pandas as pd
@@ -31,16 +32,52 @@ st.set_page_config(
 def fit_four_var(master_path, esri_path):
     return FittedVAR.fit(master_path, esri_path)
 
-NAVY = "#103866"
-BLUE = "#2365bd"
-INK = "#1d2b3e"
-MUTED = "#64748b"
-GRID = "#e8edf5"
-BASE = "#64748b"
-GREEN = "#087d71"
+# ---------------------------------------------------------------------------
+# Themes: Classic (blue), Western Purple, Dark mode. Chosen under "Themes" in the sidebar.
+# The choice is read from the previous run's widget state, so it applies on the next render.
+# ---------------------------------------------------------------------------
+THEME_OPTIONS = ["Classic (blue)", "Western Purple", "Dark mode"]
+_theme_state = st.session_state.get("theme_choice", THEME_OPTIONS[0])
+THEME = _theme_state if _theme_state in THEME_OPTIONS else THEME_OPTIONS[0]
 
-st.markdown("""
-<style>
+PALETTES = {
+    "Classic (blue)": dict(
+        # page / text tokens (used by the shared home-page and table CSS)
+        bg="#ffffff", surface="#ffffff", head="#103866", strong="#13263d", label="#103866", primary="#103866",
+        accent="#2365bd", ink="#1d2b3e", soft="#65748a", tint="#f5f8fd", tint2="#e6f0fc", line="#dfe7f1",
+        greyline="#e8edf5", onprimary="#ffffff",
+        # chart colours
+        template="plotly_white", is_curve="#2365bd", lm_curve="#1d2b3e", pc_curve="#087d71",
+        marker_base="#1d2b3e", marker_scenario="#2365bd", grid="#e8edf5", axis="#bfcada", tick="#dce5f1",
+        text="#465773", no_policy="#94a3b8", with_policy="#103866", zero="#bfcbd9", policy_text="#334155",
+        policy_grid="#edf2f7", hover_bg="#ffffff", hover_border="#103866", hover_text="#102a4c"),
+    "Western Purple": dict(
+        bg="#FFFFFF", surface="#FFFFFF", sidebar="#F4F2F8", header_bg="rgba(255,255,255,.96)",
+        head="#4F2683", strong="#201436", label="#4F2683", primary="#4F2683", primary_hover="#201436",
+        accent="#8F55E0", ink="#000000", soft="rgba(0,0,0,.66)", tint="#F4F2F8", tint2="#EAE5F0", line="#DCD4E6",
+        greyline="#D3D3D4", onprimary="#FFFFFF", sky="#7DEAFB", banner_from="#201436", banner_to="#4F2683",
+        shadow="rgba(79,38,131,.08)", tick="#818284", kpi_from="#FFFFFF", slider_filter="hue-rotate(55deg)", radio_filter="hue-rotate(55deg)",
+        template="plotly_white", is_curve="#4F2683", lm_curve="#8F55E0", pc_curve="#201436",
+        marker_base="#201436", marker_scenario="#F0A757", grid="#E4E4E5", axis="#D3D3D4",
+        text="rgba(0,0,0,.78)", no_policy="#818284", with_policy="#4F2683", zero="#D3D3D4", policy_text="rgba(0,0,0,.78)",
+        policy_grid="#E4E4E5", hover_bg="#FFFFFF", hover_border="#4F2683", hover_text="#201436"),
+    "Dark mode": dict(
+        bg="#14101e", surface="#1d1630", sidebar="#181225", header_bg="rgba(20,16,30,.96)",
+        head="#d9ccff", strong="#f3efff", label="#c4adff", primary="#8F55E0", primary_hover="#a878ff",
+        accent="#a878ff", ink="#ebe7f5", soft="rgba(235,231,245,.72)", tint="#221a38", tint2="#2c2248", line="#3d3262",
+        greyline="#352c55", onprimary="#FFFFFF", sky="#7DEAFB", banner_from="#2a1b4d", banner_to="#4F2683",
+        shadow="rgba(0,0,0,.40)", tick="#9a94ab", kpi_from="#1d1630", slider_filter="hue-rotate(55deg) brightness(1.7)", radio_filter="hue-rotate(55deg) brightness(1.2)",
+        template="plotly_dark", is_curve="#a878ff", lm_curve="#e9e2ff", pc_curve="#7DEAFB",
+        marker_base="#e9e2ff", marker_scenario="#F0A757", grid="rgba(255,255,255,.10)", axis="rgba(255,255,255,.35)",
+        text="rgba(235,231,245,.88)", no_policy="#9b97a8", with_policy="#a878ff", zero="rgba(255,255,255,.35)",
+        policy_text="rgba(235,231,245,.88)", policy_grid="rgba(255,255,255,.10)",
+        hover_bg="#2a2040", hover_border="#a878ff", hover_text="#f3efff"),
+}
+PAL = PALETTES[THEME]
+BLUE, INK, GREEN, GRID = PAL["is_curve"], PAL["lm_curve"], PAL["pc_curve"], PAL["grid"]
+NAVY, MUTED, BASE = PAL["head"], PAL["soft"], PAL["no_policy"]
+
+CLASSIC_CSS = """
 :root{--boj:#103866;--bojblue:#2365bd;--bojed:#dfe8f4;--ink:#1d2b3e;--muted:#64748b}
 html,body,[class*="css"],.stApp{font-family:'Segoe UI',Inter,Arial,sans-serif;color:var(--ink)}
 .stApp{background:#fff}
@@ -131,25 +168,135 @@ button[kind="secondary"]:hover,button[data-testid="baseButton-secondary"]:hover 
 [data-testid="stVerticalBlockBorderWrapper"] > div,
 [data-testid="stContainer"] {border-color:#dfe7f1}
 [data-testid="stPlotlyChart"] {background:#fff}
+"""
 
-/* Home page: hero, navigation cards, steps */
-.boj-hero{background:#f5f8fd;border:1px solid #dfe7f1;border-left:6px solid #103866;border-radius:14px;padding:24px 28px;margin:4px 0 22px}
-.boj-eyebrow{font-size:11px;font-weight:800;letter-spacing:1.6px;color:#2365bd;text-transform:uppercase;margin-bottom:8px}
-.boj-hero-title{font-family:Georgia,'Times New Roman',serif;font-size:28px;line-height:1.2;font-weight:750;color:#103866;margin-bottom:10px}
-.boj-hero-text{font-size:14.5px;line-height:1.65;color:#1d2b3e;max-width:980px}
-.boj-nav-title{font-family:Georgia,'Times New Roman',serif;font-size:21px;font-weight:750;color:#13263d;margin:12px 0 4px}
-.boj-nav-tag{font-size:13.5px;color:#65748a;margin-bottom:12px}
-.boj-nav-list{margin:0 0 14px;padding-left:19px;min-height:6.3em;font-size:13px;line-height:1.75;color:#1d2b3e}
-.boj-step{background:#ffffff;border:1px solid #dfe7f1;border-radius:12px;padding:14px 16px;height:100%}
-.boj-step-num{display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;border-radius:50%;background:#103866;color:#ffffff;font-weight:800;font-size:13px;margin-bottom:8px}
-.boj-step-title{font-size:14px;font-weight:750;color:#13263d;margin-bottom:4px}
-.boj-step-text{font-size:12.5px;line-height:1.55;color:#65748a}
-/* Baseline parameter table in the sidebar: clean rows, no boxed cells */
+# Full stylesheet for the Purple and Dark themes (Classic keeps CLASSIC_CSS above, unchanged).
+THEMED_CSS = Template("""
+:root{--primary:$primary;--accent:$accent;--ink:$ink}
+html,body,[class*="css"],.stApp{font-family:'Segoe UI',Inter,Arial,sans-serif;color:$ink}
+.stApp,[data-testid="stAppViewContainer"],[data-testid="stMain"]{background:$bg!important;color:$ink}
+header[data-testid="stHeader"],[data-testid="stHeader"]{background:$header_bg!important;border-bottom:1px solid $line!important}
+[data-testid="stHeader"] *,[data-testid="stToolbar"] *{color:$ink!important}
+#MainMenu,footer{visibility:hidden}
+.block-container{max-width:1650px;padding:4rem 2.2rem 3.2rem}
+
+/* native text */
+.stApp [data-testid="stMarkdownContainer"] p,.stApp [data-testid="stMarkdownContainer"] li,
+.stApp [data-testid="stWidgetLabel"] p,.stApp label{color:$ink}
+.stApp h1,.stApp h2,.stApp h3,.stApp h4{color:$strong}
+.stApp [data-testid="stCaptionContainer"],.stApp [data-testid="stCaptionContainer"] *{color:$soft!important}
+.stApp .katex,.stApp .katex *{color:$ink!important}
+
+/* Sidebar */
+[data-testid="stSidebar"]{background:$sidebar!important;border-right:1px solid $line!important}
+[data-testid="stSidebar"] [data-testid="stSidebarUserContent"]{padding:1.1rem .9rem 1.5rem}
+[data-testid="stSidebar"] label{font-size:.82rem}
+[data-testid="stSidebar"] [data-testid="stSlider"]{margin-bottom:.25rem}
+[data-testid="stSidebar"] [data-testid="stSlider"] [data-testid="stWidgetLabel"] p{font-size:.82rem;font-weight:600;color:$strong}
+[data-testid="stSidebar"] [data-testid="stSlider"] div[data-baseweb="slider"]{padding-top:0.45rem}
+[data-testid="stSlider"] [data-testid="stThumbValue"],[data-testid="stSlider"] [data-testid="stSliderThumbValue"],
+[data-testid="stSlider"] [data-testid="stSliderThumbValue"] p{color:$ink!important;font-weight:700}
+[data-testid="stSlider"] [data-testid="stTickBar"],[data-testid="stSlider"] [data-testid="stSliderTickBar"],
+[data-testid="stSlider"] [data-testid="stSliderTickBar"] p{color:$tick!important}
+/* Streamlit draws slider and radio controls in its own navy (config.toml); shift them toward the theme colour */
+[data-testid="stSlider"] div[data-rac][style*="position: relative"],[data-testid="stSlider"] [data-baseweb="slider"]{filter:$slider_filter}
+[data-testid="stRadio"] [data-testid="stRadioOption"] > div > div:first-child,[data-testid="stRadio"] [data-baseweb="radio"] > div:first-child{filter:$radio_filter}
+[data-testid="stSidebar"] div[data-testid="stRadio"] label{border-radius:9px;padding:.30rem .45rem;margin:.12rem 0}
+[data-testid="stSidebar"] div[data-testid="stRadio"] label:has(input:checked),
+[data-testid="stRadio"] label:has(input:checked){background:$tint2!important}
+[data-testid="stSidebar"] div[data-testid="stRadio"] label p{font-size:.91rem;font-weight:560}
+[data-testid="stSidebar"] div[data-testid="stRadio"] label:has(input:checked) p{color:$label;font-weight:750}
+[data-testid="stSidebar"] div[data-testid="stRadio"] [data-testid="stMarkdownContainer"] p{line-height:1.38}
+[data-testid="stExpander"] details{background:$surface!important;border:1px solid $line!important;border-radius:9px}
+[data-testid="stExpander"] summary{background:$surface!important}
+[data-testid="stExpander"] summary,[data-testid="stExpander"] summary *{color:$ink!important}
+[data-testid="stSidebarCollapseButton"] *,[data-testid="stSidebarHeader"] *,[data-testid="collapsedControl"] *{color:$ink!important}
+[data-testid="stAlert"]{background:$tint2!important;border:1px solid $line!important;border-radius:10px}
+[data-testid="stAlert"],[data-testid="stAlert"] *{color:$ink!important}
+[data-testid="stVerticalBlockBorderWrapper"]{border-color:$line!important;border-radius:13px}
+
+/* Buttons */
+.stButton button,[data-testid="stSidebar"] button[kind="secondary"],[data-testid="stSidebar"] button[kind="primary"]{border-radius:9px;font-weight:650}
+button[kind="primary"],button[data-testid="baseButton-primary"],[data-testid="stButton"] button[kind="primary"]{background:$primary!important;color:$onprimary!important;border:1px solid $primary!important}
+button[kind="primary"]:hover,button[data-testid="baseButton-primary"]:hover{background:$primary_hover!important;border-color:$primary_hover!important}
+button[kind="secondary"],button[data-testid="baseButton-secondary"],[data-testid="stDownloadButton"] button{color:$label!important;background:$surface!important;border:1px solid $line!important}
+button[kind="secondary"]:hover,button[data-testid="baseButton-secondary"]:hover,[data-testid="stDownloadButton"] button:hover{border-color:$accent!important;color:$accent!important}
+button[kind="secondary"] *,[data-testid="stDownloadButton"] button *{color:inherit!important}
+button[kind="primary"] *{color:$onprimary!important}
+
+/* Masthead */
+.boj-header{display:flex;align-items:center;justify-content:center;gap:20px;padding:20px 26px 21px!important;margin:0 0 20px!important;
+  background:linear-gradient(120deg,$banner_from 0%,$banner_to 100%)!important;border-radius:14px;border-bottom:4px solid $sky;position:relative;z-index:1}
+.boj-brand-mark{font-size:40px;line-height:1}
+.boj-brand-text{border-left:2px solid rgba(255,255,255,.45);padding-left:19px}
+.boj-brand-title{font-family:Georgia,'Times New Roman',serif;font-size:29px;line-height:1.13;letter-spacing:-.6px;color:#ffffff!important;font-weight:700}
+.boj-brand-sub{font-size:13px;color:rgba(255,255,255,.85)!important;margin-top:4px;letter-spacing:.3px}
+
+/* Headlines and containers */
+.boj-page-title{font-family:Georgia,'Times New Roman',serif;font-size:29px;font-weight:750;line-height:1.18;color:$head!important;margin:5px 0 5px;display:inline-block;border-bottom:3px solid $sky;padding-bottom:3px}
+.boj-page-sub{color:$soft;font-size:13px;margin:6px 0 18px}
+.boj-section{font-size:15px;font-weight:750;color:$head;margin:16px 0 9px;border-left:4px solid $accent;padding-left:10px}
+.boj-side-title{font-size:14px;font-weight:800;color:$strong;margin:6px 0 9px}
+.boj-hairline{border-top:1px solid $line;margin:15px 0 17px}
+.boj-pill{display:inline-block;background:$primary;color:$onprimary;padding:6px 11px;border-radius:6px;font-size:12px;font-weight:700;white-space:nowrap}
+.boj-soft-pill{display:inline-block;background:$tint2;color:$label;padding:5px 10px;border-radius:7px;font-size:11px;font-weight:700}
+.boj-card{border:1px solid $line;border-radius:13px;background:$surface;padding:16px 18px;box-shadow:0 2px 8px $shadow;margin-bottom:14px}
+.boj-card-heading{font-size:17px;font-weight:760;color:$strong}
+.boj-card-desc{font-size:12px;color:$soft;margin:3px 0 6px}
+.boj-kpi{min-height:116px;border:1px solid $line;border-left:5px solid $primary;border-radius:12px;background:linear-gradient(130deg,$kpi_from,$tint2)!important;padding:15px 17px;margin-bottom:12px}
+.boj-kpi-label{font-size:12px;color:$label;font-weight:700}
+.boj-kpi-value{font-size:29px;font-weight:750;letter-spacing:-1px;color:$strong;margin-top:8px;line-height:1.12}
+.boj-kpi-foot{font-size:11px;color:$soft;margin-top:9px}
+.boj-tiny{font-size:11px;color:$soft}
+.boj-note{font-size:11px;color:$soft;margin-top:5px}
+.boj-placeholder{background:$tint;border:1px dashed $accent;border-radius:10px;padding:20px 18px;color:$strong;font-size:13px;line-height:1.6}
+.boj-feature-list{background:$tint;border-radius:8px;padding:10px 13px;margin:7px 0;color:$strong;font-size:12px;line-height:1.8}
+.boj-summary-line{background:$tint;border-left:3px solid $accent;border-radius:8px;padding:11px 14px;margin:5px 0;font-size:13px;color:$strong}
+.boj-card-tab{display:flex;align-items:center;gap:10px;border-bottom:1px solid $line;padding-bottom:11px;margin-bottom:10px}
+.boj-table{border-collapse:collapse;width:100%;font-size:12px}
+.boj-table td{border-bottom:1px solid $greyline;padding:8px 7px}
+.boj-table td:first-child{color:$soft}
+.boj-table td:last-child{font-weight:600;color:$strong;text-align:right}
+div[data-testid="stPlotlyChart"],[data-testid="stPlotlyChart"]{border-radius:8px;overflow:hidden;background:$surface}
+[data-testid="stTabs"] [data-baseweb="tab-list"]{gap:10px;border-bottom:1px solid $line}
+[data-testid="stTabs"] button{font-weight:600;color:$soft;border-radius:8px 8px 0 0;padding:8px 13px}
+[data-testid="stTabs"] button[aria-selected="true"]{background:$tint2!important;color:$label!important;border-bottom:2px solid $primary!important}
+@media (max-width:1000px){.block-container{padding:.6rem 1rem 2rem}.boj-brand-title{font-size:22px}.boj-page-title{font-size:23px}}
+""")
+
+# Dark mode extras: Streamlit's own widgets assume a light page.
+DARK_EXTRA_CSS = """
+[data-testid="stDataFrame"]{filter:invert(.92) hue-rotate(180deg)}
+[data-testid="stSidebar"] [data-testid="stExpander"] details{background:#1d1630!important}
+"""
+
+# Home page, navigation cards and the sidebar parameter table (all themes)
+HOME_CSS = Template("""
+.boj-hero{background:$tint;border:1px solid $line;border-left:6px solid $primary;border-radius:14px;padding:24px 28px;margin:4px 0 22px}
+.boj-eyebrow{font-size:11px;font-weight:800;letter-spacing:1.6px;color:$accent;text-transform:uppercase;margin-bottom:8px}
+.boj-hero-title{font-family:Georgia,'Times New Roman',serif;font-size:28px;line-height:1.2;font-weight:750;color:$head;margin-bottom:10px}
+.boj-hero-text{font-size:14.5px;line-height:1.65;color:$ink;max-width:980px}
+.boj-nav-title{font-family:Georgia,'Times New Roman',serif;font-size:21px;font-weight:750;color:$strong;margin:12px 0 4px}
+.boj-nav-tag{font-size:13.5px;color:$soft;margin-bottom:12px}
+.boj-nav-list{margin:0 0 14px;padding-left:19px;min-height:6.3em;font-size:13px;line-height:1.75;color:$ink}
+.boj-step{background:$surface;border:1px solid $line;border-radius:12px;padding:14px 16px;height:100%}
+.boj-step-num{display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;border-radius:50%;background:$primary;color:$onprimary;font-weight:800;font-size:13px;margin-bottom:8px}
+.boj-step-title{font-size:14px;font-weight:750;color:$strong;margin-bottom:4px}
+.boj-step-text{font-size:12.5px;line-height:1.55;color:$soft}
 [data-testid="stSidebar"] table.boj-table{border:none;margin:0}
-[data-testid="stSidebar"] table.boj-table td{border:none;border-bottom:1px solid #e8edf5;padding:6px 5px;background:transparent;white-space:nowrap}
+[data-testid="stSidebar"] table.boj-table td{border:none;border-bottom:1px solid $greyline;padding:6px 5px;background:transparent;white-space:nowrap}
 [data-testid="stSidebar"] table.boj-table tr:last-child td{border-bottom:none}
-</style>
-""", unsafe_allow_html=True)
+""")
+
+
+def theme_css():
+    """CSS for the active theme."""
+    base = CLASSIC_CSS if THEME == "Classic (blue)" else THEMED_CSS.substitute(PAL)
+    extra = DARK_EXTRA_CSS if THEME == "Dark mode" else ""
+    return base + extra + HOME_CSS.substitute(PAL)
+
+
+st.markdown("<style>" + theme_css() + "</style>", unsafe_allow_html=True)
 
 
 def header():
@@ -173,8 +320,8 @@ def kpi(label, value, sub="", icon="▥"):
 
 
 # Readable hover boxes: opaque white, navy border, larger dark text.
-HOVERLABEL=dict(bgcolor="#ffffff",bordercolor="#103866",
-                font=dict(family="Segoe UI, Arial",size=14,color="#102a4c"),
+HOVERLABEL=dict(bgcolor=PAL["hover_bg"],bordercolor=PAL["hover_border"],
+                font=dict(family="Segoe UI, Arial",size=14,color=PAL["hover_text"]),
                 align="left",namelength=-1)
 
 # Interactive toolbar for the two main diagrams: pan first (and active by default), then box-zoom,
@@ -187,15 +334,16 @@ ZOOM_HINT="Drag to pan · scroll wheel to zoom · magnifier tool for box-zoom ·
 
 def fig_style(fig, height=340, mini=False):
     fig.update_layout(
-        height=height, template="plotly_white", paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
+        height=height, template=PAL["template"], paper_bgcolor=PAL["surface"], plot_bgcolor=PAL["surface"],
         margin=dict(l=48 if not mini else 27,r=14,t=28 if not mini else 15,b=46 if not mini else 24),
-        font=dict(family="Segoe UI, Arial",size=11 if not mini else 9,color="#465773"),
-        showlegend=not mini, legend=dict(orientation="h",x=0.0,y=-.27,font=dict(size=10)),
+        font=dict(family="Segoe UI, Arial",size=11 if not mini else 9,color=PAL["text"]),
+        showlegend=not mini, legend=dict(orientation="h",x=0.0,y=-.27,font=dict(size=10,color=PAL["text"])),
         hovermode="x unified",hoverlabel=HOVERLABEL,
         dragmode="pan" if not mini else False,
+        modebar=dict(bgcolor="rgba(0,0,0,0)",color=PAL["axis"],activecolor=PAL["is_curve"]),
     )
-    fig.update_xaxes(showline=True,linecolor="#bfcada",gridcolor=GRID,zeroline=False,ticks="outside",tickcolor="#dce5f1")
-    fig.update_yaxes(showline=True,linecolor="#bfcada",gridcolor=GRID,zeroline=False,ticks="outside",tickcolor="#dce5f1")
+    fig.update_xaxes(tickfont=dict(color=PAL["text"]),title_font=dict(color=PAL["text"]),showline=True,linecolor=PAL["axis"],gridcolor=GRID,zeroline=False,ticks="outside",tickcolor=PAL["tick"])
+    fig.update_yaxes(tickfont=dict(color=PAL["text"]),title_font=dict(color=PAL["text"]),showline=True,linecolor=PAL["axis"],gridcolor=GRID,zeroline=False,ticks="outside",tickcolor=PAL["tick"])
     return fig
 
 
@@ -212,10 +360,10 @@ def _domain(base, scenario, p0, p1):
 
 def equilibrium_markers(fig, base, scen, price=False):
     same=abs(base.y-scen.y)<1e-7 and abs((base.p if price else base.i)-(scen.p if price else scen.i))<1e-7
-    for eq,name,color in [(base,"E₀",INK)]+([] if same else [(scen,"E₁",BLUE)]):
+    for eq,name,color in [(base,"E₀",PAL["marker_base"])]+([] if same else [(scen,"E₁",PAL["marker_scenario"])]):
         yval=(eq.p*100 if price else eq.i*100)
         fig.add_trace(go.Scatter(x=[eq.y],y=[yval],mode="markers+text",name=name,
-            marker=dict(color=color,size=11,line=dict(color="white",width=1.5)),text=[name],
+            marker=dict(color=color,size=11,line=dict(color=PAL["surface"],width=1.5)),text=[name],
             textposition="top right",showlegend=False,hovertemplate=f"<b>{name} equilibrium</b><br>Y = %{{x:.4f}}<br>{'Price level' if price else 'Interest rate'} = %{{y:.3f}}{'' if price else '%'}<extra></extra>"))
         fig.add_shape(type="line",x0=eq.y,x1=eq.y,y0=0 if not price else min(base.p,scen.p)*100-6,y1=yval,
             line=dict(color=color,width=1,dash="dot",))
@@ -270,7 +418,7 @@ def irf_chart(df,var,mini=False):
     fig.add_trace(go.Scatter(x=x+x[::-1],y=df.upper.to_list()+df.lower.to_list()[::-1],
         mode="lines",line=dict(color="rgba(0,0,0,0)"),fill="toself",fillcolor="rgba(35,101,189,.15)",name="Confidence band",hoverinfo="skip"))
     fig.add_trace(go.Scatter(x=x,y=df.response,name="IRF",mode="lines",line=dict(color=BLUE,width=2.5)))
-    fig.add_hline(y=0,line_width=1,line_dash="dash",line_color="#9aa9bc")
+    fig.add_hline(y=0,line_width=1,line_dash="dash",line_color=PAL["axis"])
     fig.update_xaxes(title=None if mini else "Horizon (periods)")
     fig.update_yaxes(title=None if mini else var)
     return fig_style(fig,96 if mini else 192,mini=mini)
@@ -334,8 +482,8 @@ def baseline_parameter_table(p):
     ]
     rows=""
     for title,items in groups:
-        rows+=f'<tr><td colspan="3" style="text-align:left;font-weight:750;color:#103866;padding-top:11px;border-bottom:2px solid #dfe7f1">{title}</td></tr>'
-        rows+="".join(f'<tr><td>{sym}</td><td style="color:#1d2b3e">{name}</td><td>{val}</td></tr>' for sym,name,val in items)
+        rows+=f'<tr><td colspan="3" style="text-align:left;font-weight:750;color:{PAL["head"]};padding-top:11px;border-bottom:2px solid {PAL["line"]}">{title}</td></tr>'
+        rows+="".join(f'<tr><td>{sym}</td><td style="color:{PAL["ink"]}">{name}</td><td>{val}</td></tr>' for sym,name,val in items)
     st.markdown(f'<table class="boj-table">{rows}</table>',unsafe_allow_html=True)
     st.markdown(f'<div class="boj-note">{html.escape(BASELINE_LABEL)} · {html.escape(BASELINE_PERIOD)}</div>',unsafe_allow_html=True)
 
@@ -351,6 +499,9 @@ if "_pending_nav" in st.session_state:
 with st.sidebar:
     st.markdown('<div class="boj-side-title">▧ &nbsp; Navigation</div>',unsafe_allow_html=True)
     page=st.radio("Navigation",["Home (Overview)","Main Model — IS–LM","Policy Response & Dynamic Simulation"],label_visibility="collapsed",key="page_nav")
+    with st.expander("Themes"):
+        st.radio("Colour theme",THEME_OPTIONS,key="theme_choice",label_visibility="collapsed")
+        st.caption("Applies to the whole app, including the charts.")
     st.markdown('<div class="boj-hairline"></div>',unsafe_allow_html=True)
 
 with st.container():
@@ -536,21 +687,13 @@ else:
         else:
             st.caption("No additional discretionary policy innovation after the external shock. Endogenous interest rates may still change.")
 
-    st.markdown('<div class="boj-section">3 &nbsp; Dynamic Impact Comparison</div>',unsafe_allow_html=True)
-    st.caption(f"Estimated VAR({fitted_var.lag}) · {fitted_var.nobs} quarterly observations · "
-               f"{fitted_var.sample_start}–{fitted_var.sample_end} · "
-               f"spectral radius {fitted_var.spectral_radius:.3f} · "
-               "Y, P, K and i empirically propagated; L derived using L = Y/A₁.")
-    productivity_path = st.radio("Productivity A₁ assumption after the shock",
-        ["Permanent", "Impact quarter only"], horizontal=True,
-        help="Controls labor reconstruction only. The VAR, not an arbitrary decay coefficient, determines the dynamics of Y, P, K and i.")
     horizon=st.select_slider("Forecast horizon (quarters)",options=list(range(4,41)),
                              value=20,key="policy_horizon")
     try:
         result=simulate(baseline,st.session_state.shocks,fitted_var,horizon=horizon,
                         policy=mode,inflation_target=inflation_target,
                         response_strength=strength,fiscal_change=fiscal_change,
-                        productivity_path=productivity_path)
+                        productivity_path="Permanent")
     except (ValueError,ZeroDivisionError,OverflowError,FloatingPointError,KeyError) as exc:
         st.error(f"Could not simulate the scenario: {exc}")
         st.info("Try reducing the initial shock or fiscal spending change.")
@@ -570,21 +713,24 @@ else:
                 with st.container(border=True):
                     card_heading(LABELS[key],UNITS[key],pill=key)
                     fig=go.Figure()
-                    fig.add_hline(y=0,line_color="#bfcbd9",line_width=1,line_dash="dot")
+                    fig.add_hline(y=0,line_color=PAL["zero"],line_width=1,line_dash="dot")
                     fig.add_trace(go.Scatter(x=df0.horizon,y=df0[key],mode="lines",
-                        line=dict(color="#94a3b8",width=2.5),name="No additional intervention"))
+                        line=dict(color=PAL["no_policy"],width=2.5),name="No additional intervention"))
                     if mode!="none":
                         fig.add_trace(go.Scatter(x=df1.horizon,y=df1[key],mode="lines",
-                            line=dict(color="#103866",width=3),name="With policy response"))
+                            line=dict(color=PAL["with_policy"],width=3),name="With policy response"))
                     fig.update_layout(height=270,margin=dict(l=14,r=12,t=10,b=30),
-                        paper_bgcolor="white",plot_bgcolor="white",font=dict(color="#334155"),
-                        legend=dict(orientation="h",y=-.27,x=0,font=dict(size=10)),
-                        xaxis=dict(title="Quarters after shock",dtick=2,showgrid=False),
-                        yaxis=dict(title=UNITS[key],gridcolor="#edf2f7",hoverformat=".3f"),
-                        hovermode="x unified",hoverlabel=HOVERLABEL)
+                        template=PAL["template"],paper_bgcolor=PAL["surface"],plot_bgcolor=PAL["surface"],font=dict(color=PAL["policy_text"]),
+                        legend=dict(orientation="h",y=-.27,x=0,font=dict(size=10,color=PAL["policy_text"])),
+                        xaxis=dict(title="Quarters after shock",dtick=2,showgrid=False,tickfont=dict(color=PAL["policy_text"]),
+                                   title_font=dict(color=PAL["policy_text"]),linecolor=PAL["axis"]),
+                        yaxis=dict(title=UNITS[key],gridcolor=PAL["policy_grid"],hoverformat=".3f",tickfont=dict(color=PAL["policy_text"]),
+                                   title_font=dict(color=PAL["policy_text"]),linecolor=PAL["axis"]),
+                        hovermode="x unified",hoverlabel=HOVERLABEL,
+                        modebar=dict(bgcolor="rgba(0,0,0,0)",color=PAL["axis"],activecolor=PAL["is_curve"]))
                     st.plotly_chart(fig,use_container_width=True,config={"displayModeBar":False},key=f"policy_chart_{key}")
 
-    st.markdown('<div class="boj-section">4 &nbsp; Policy Comparison</div>',unsafe_allow_html=True)
+    st.markdown('<div class="boj-section">3 &nbsp; Policy Comparison</div>',unsafe_allow_html=True)
     comparison=[]
     for key in VARIABLES:
         a=df0[key].to_numpy()
