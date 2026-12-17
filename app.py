@@ -1,36 +1,28 @@
-"""BOJ Macroeconomic Policy Simulator — V7 visual redesign.
-
-Layout: Home / Structural IS-LM / Empirical VAR, inspired by the team's
-approved mockups. Economics, baseline configuration and IRF loading are kept
-in separate modules so data calibration requires no interface rewrite.
-"""
+"""AI BOJ: Japanese macroeconomic policy simulator and structural IS–LM model."""
 from dataclasses import asdict
-from pathlib import Path
 import html
 from string import Template
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import brentq
 import plotly.graph_objects as go
 import streamlit as st
 
-from config import get_baseline, BASELINE_LABEL, BASELINE_PERIOD
+from historical_events import period_baseline
+from scenario_pages import future_baseline_form, render_scenario
+
+from config import get_reference
 from model import (
     apply_shocks, solve, is_interest, lm_interest, price_level,
     baseline_checks,
 )
-from var_io import load_irf
-from policy_simulation import simulate, VARIABLES, LABELS, UNITS
-from fitted_var import FittedVAR
 
 st.set_page_config(
-    page_title="BOJ | Macroeconomic Policy Simulator",
+    page_title="AI BOJ | Macroeconomic Policy Simulator",
     page_icon="🏛️", layout="wide", initial_sidebar_state="expanded",
 )
-
-@st.cache_resource(show_spinner="Estimating quarterly Japanese VAR…")
-def fit_four_var(master_path, esri_path):
-    return FittedVAR.fit(master_path, esri_path)
 
 # ---------------------------------------------------------------------------
 # Themes: Classic (blue), Western Purple, Dark mode. Chosen under "Themes" in the sidebar.
@@ -276,13 +268,21 @@ HOME_CSS = Template("""
 .boj-eyebrow{font-size:11px;font-weight:800;letter-spacing:1.6px;color:$accent;text-transform:uppercase;margin-bottom:8px}
 .boj-hero-title{font-family:Georgia,'Times New Roman',serif;font-size:28px;line-height:1.2;font-weight:750;color:$head;margin-bottom:10px}
 .boj-hero-text{font-size:14.5px;line-height:1.65;color:$ink;max-width:980px}
-.boj-nav-title{font-family:Georgia,'Times New Roman',serif;font-size:21px;font-weight:750;color:$strong;margin:12px 0 4px}
-.boj-nav-tag{font-size:13.5px;color:$soft;margin-bottom:12px}
-.boj-nav-list{margin:0 0 14px;padding-left:19px;min-height:6.3em;font-size:13px;line-height:1.75;color:$ink}
-.boj-step{background:$surface;border:1px solid $line;border-radius:12px;padding:14px 16px;height:100%}
+.boj-nav-title{font-family:Georgia,'Times New Roman',serif;font-size:21px;line-height:1.25;font-weight:750;color:$strong;margin:12px 0 4px}
+.boj-nav-tag{font-size:13.5px;line-height:1.4;color:$soft;margin-bottom:12px;min-height:2.8em}
+.boj-nav-list{margin:0 0 14px;padding-left:19px;min-height:10.6em;font-size:13px;line-height:1.7;color:$ink}
+.boj-card-tab.norule{border-bottom:none;padding-bottom:0;margin-bottom:0}
+.boj-subhead{font-weight:700;color:$strong;min-height:3.4rem;display:flex;align-items:center}
+.boj-card-rule{border-top:1px solid $line;margin:10px 0 11px}
+.boj-hero-note{font-size:12.5px;line-height:1.55;color:$soft;margin-top:12px;max-width:980px}
+.boj-nav-step{display:block;font-size:11px;font-weight:800;letter-spacing:1.3px;color:$accent;text-transform:uppercase;margin:12px 0 0}
+.boj-step{position:relative;background:$surface;border:1px solid $line;border-radius:12px;padding:14px 16px;min-height:11.4em;margin-bottom:14px}
+.boj-step.flow::after{content:"\\203A";position:absolute;right:-15px;top:50%;transform:translateY(-50%);font-size:26px;font-weight:700;color:$accent}
 .boj-step-num{display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;border-radius:50%;background:$primary;color:$onprimary;font-weight:800;font-size:13px;margin-bottom:8px}
 .boj-step-title{font-size:14px;font-weight:750;color:$strong;margin-bottom:4px}
 .boj-step-text{font-size:12.5px;line-height:1.55;color:$soft}
+@media (max-width:1400px){.boj-nav-title{min-height:2.55em}.boj-nav-tag{min-height:4.3em}.boj-nav-list{min-height:15.6em}.boj-step{min-height:14.5em}}
+@media (max-width:1100px){.boj-nav-list{min-height:19em}.boj-step{min-height:17em}}
 [data-testid="stSidebar"] table.boj-table{border:none;margin:0}
 [data-testid="stSidebar"] table.boj-table td{border:none;border-bottom:1px solid $greyline;padding:6px 5px;background:transparent;white-space:nowrap}
 [data-testid="stSidebar"] table.boj-table tr:last-child td{border-bottom:none}
@@ -301,7 +301,7 @@ st.markdown("<style>" + theme_css() + "</style>", unsafe_allow_html=True)
 
 def header():
     st.markdown('''<div class="boj-header"><div class="boj-brand-mark">🏛️</div>
-    <div class="boj-brand-text"><div class="boj-brand-title">BOJ Macroeconomic Policy Simulator</div>
+    <div class="boj-brand-text"><div class="boj-brand-title">AI BOJ Macroeconomic Policy Simulator</div>
     <div class="boj-brand-sub">Bank of Japan &nbsp;|&nbsp; Macroeconomic Policy Project</div></div></div>''', unsafe_allow_html=True)
 
 
@@ -309,9 +309,10 @@ def page_title(title, subtitle, icon="▥"):
     st.markdown(f'<div class="boj-page-title">{icon}&nbsp; {html.escape(title)}</div><div class="boj-page-sub">{html.escape(subtitle)}</div>',unsafe_allow_html=True)
 
 
-def card_heading(label, description="", pill=None):
+def card_heading(label, description="", pill=None, rule=True):
     badge=f'<span class="boj-pill">{html.escape(pill)}</span>' if pill else ''
-    st.markdown(f'<div class="boj-card-tab">{badge}<div><div class="boj-card-heading">{html.escape(label)}</div><div class="boj-card-desc">{html.escape(description)}</div></div></div>',unsafe_allow_html=True)
+    tab_class="boj-card-tab" if rule else "boj-card-tab norule"
+    st.markdown(f'<div class="{tab_class}">{badge}<div><div class="boj-card-heading">{html.escape(label)}</div><div class="boj-card-desc">{html.escape(description)}</div></div></div>',unsafe_allow_html=True)
 
 
 def kpi(label, value, sub="", icon="▥"):
@@ -373,7 +374,7 @@ def equilibrium_markers(fig, base, scen, price=False):
 def draw_is_lm(base,scen,p0,p1,mini=False):
     xs=_domain(base,scen,p0,p1)
     fig=go.Figure()
-    changed=any(abs(getattr(p0,k)-getattr(p1,k))>1e-10 for k in ('a1','a2','beta','money','g','pi_e','chi','lam','mu','eta'))
+    changed=any(abs(getattr(p0,k)-getattr(p1,k))>1e-10 for k in ('a1','a2','beta','money','g','pi_e','chi','lam','mu','eta','p_sticky','nx','cost_wedge','financing'))
     variants=[(p0,base,"Baseline","dot",.65),(p1,scen,"Scenario","solid",1)] if changed else [(p0,base,"Baseline","solid",1)]
     for par,eq,label,dash,opacity in variants:
         iv=np.array([is_interest(float(x),par) for x in xs])*100
@@ -389,10 +390,94 @@ def draw_is_lm(base,scen,p0,p1,mini=False):
     return fig_style(fig,220 if mini else 360,mini=mini)
 
 
+# ---------------------------------------------------------------------------
+# Liquidity-trap view of the IS–LM diagram (illustrative; Main Model page only)
+# ---------------------------------------------------------------------------
+TRAP_WIDTH = 0.06   # how far (as a share of baseline output) the flat part of LM extends beyond the baseline equilibrium
+
+
+def lm_trap_interest(y, price, par, floor, shift):
+    """LM with a lower bound: flat at `floor`, then the model's LM shifted right by `shift`."""
+    return max(floor, lm_interest(y-shift, price, par))
+
+
+def trap_equilibrium(par, price, floor, shift):
+    """Intersection of the model's IS curve with the lower-bounded LM; None if there is none."""
+    lo=par.g+par.nx+1e-6; hi=par.a1*0.999
+    ys=np.linspace(lo,hi,700)
+    def gap(y):
+        value=is_interest(float(y),par)
+        return value-lm_trap_interest(float(y),price,par,floor,shift) if np.isfinite(value) else np.nan
+    values=[gap(y) for y in ys]
+    for a,b,fa,fb in zip(ys[:-1],ys[1:],values[:-1],values[1:]):
+        if np.isfinite(fa) and np.isfinite(fb) and fa>0>=fb:
+            y=brentq(gap,a,b)
+            return SimpleNamespace(y=y,i=lm_trap_interest(y,price,par,floor,shift),p=price)
+    return None
+
+
+def liquidity_trap_view(base,scen,p0,p1,floor_from_scenario=False):
+    """Equilibria of the same IS curves against an LM curve that is flat at the lower bound.
+
+    The lower bound is the baseline rate. With floor_from_scenario (Historical page) it is lowered to the
+    scenario's own rate when that is lower but not negative, e.g. the BOJ's replayed rate cuts. If the
+    baseline already sits on the bound, the flat part is drawn to extend past it; otherwise the baseline
+    sits on the rising part and policy can still lower the rate until it reaches the bound."""
+    floor=base.i
+    if floor_from_scenario and 0 <= scen.i < base.i:
+        floor=scen.i
+    shift=TRAP_WIDTH*base.y if abs(base.i-floor)<1e-9 else 0.0
+    t0=trap_equilibrium(p0,base.p,floor,shift)
+    t1=trap_equilibrium(p1,scen.p,floor,shift)
+    return dict(floor=floor,shift=shift,t0=t0,t1=t1)
+
+
+def liquidity_trap_note(view,eq0,eq1):
+    """Caption that explains the liquidity-trap view and compares it with the structural model."""
+    floor=view["floor"]; yearly=((1+floor)**4-1)*100
+    if view["shift"]>0:
+        note=(f"Liquidity-trap view (illustrative): LM is flat at the baseline rate, {floor*100:.2f}% per quarter ({yearly:.2f}% a year), "
+              f"until output reaches about {eq0.y+view['shift']:.2f}, so extra money is simply held and cannot push the rate lower. "
+              "Money-supply and price changes leave the equilibrium where it is; spending, productivity and expected-inflation shocks move it along the flat segment.")
+    else:
+        note=(f"Liquidity-trap view (illustrative): LM is flat at the lower bound, {floor*100:.2f}% per quarter ({yearly:.2f}% a year). "
+              "The baseline rate is above it, so policy can still lower the rate until it reaches that bound; beyond that, extra money is simply held.")
+    if view["t0"] is not None and view["t1"] is not None and abs(eq1.y-eq0.y)>1e-9:
+        note+=(f" With the current shocks output changes {100*(view['t1'].y/view['t0'].y-1):+.2f}% here, versus "
+               f"{100*(eq1.y/eq0.y-1):+.2f}% in the structural model.")
+    return note+" The Phillips curve and the results elsewhere on the page still come from the structural model, which has no lower bound."
+
+
+def draw_is_lm_trap(base,scen,p0,p1,view):
+    """IS–LM diagram with a liquidity-trap LM curve (flat at the lower bound)."""
+    floor,shift=view["floor"],view["shift"]
+    t0=view["t0"] or base; t1=view["t1"] or scen
+    xs=_domain(base,scen,p0,p1)
+    fig=go.Figure()
+    changed=any(abs(getattr(p0,k)-getattr(p1,k))>1e-10 for k in ('a1','a2','beta','money','g','pi_e','chi','lam','mu','eta','p_sticky','nx','cost_wedge','financing'))
+    variants=[(p0,base,"Baseline","dot",.65),(p1,scen,"Scenario","solid",1)] if changed else [(p0,base,"Baseline","solid",1)]
+    for par,eq,label,dash,opacity in variants:
+        iv=np.array([is_interest(float(x),par) for x in xs])*100
+        lv=np.array([lm_trap_interest(float(x),eq.p,par,floor,shift) for x in xs])*100
+        fig.add_trace(go.Scatter(x=xs,y=iv,name="IS · "+label,mode="lines",line=dict(color=BLUE,width=2.8,dash=dash),opacity=opacity,hovertemplate="%{y:.3f}%"))
+        fig.add_trace(go.Scatter(x=xs,y=lv,name="LM (trap) · "+label,mode="lines",line=dict(color=INK,width=2.8,dash=dash),opacity=opacity,hovertemplate="%{y:.3f}%"))
+    equilibrium_markers(fig,t0,t1)
+    fig.add_annotation(x=float(xs[0])+(float(xs[-1])-float(xs[0]))*.03,y=floor*100,xanchor="left",yanchor="top",showarrow=False,yshift=-7,
+                       text="LM flat at the lower bound",font=dict(size=11,color=PAL["text"]))
+    fig.update_xaxes(title="Current output Y (model units)",hoverformat=".4f")
+    fig.update_yaxes(title="Nominal interest rate i (%)",hoverformat=".3f")
+    rates=[floor*100,t0.i*100,t1.i*100]; pad=max(1.8,abs(rates[2]-rates[1])*2.8)
+    fig.update_yaxes(range=[min(rates)-pad,max(rates)+pad])
+    return fig_style(fig,360)
+
+
+TRAP_TOOLS=SimpleNamespace(view=liquidity_trap_view,draw=draw_is_lm_trap,note=liquidity_trap_note)
+
+
 def draw_pc(base,scen,p0,p1,mini=False):
     xs=_domain(base,scen,p0,p1)
     fig=go.Figure()
-    changed=any(abs(getattr(p0,k)-getattr(p1,k))>1e-10 for k in ('a1','a2','beta','money','g','pi_e','chi','lam','mu','eta'))
+    changed=any(abs(getattr(p0,k)-getattr(p1,k))>1e-10 for k in ('a1','a2','beta','money','g','pi_e','chi','lam','mu','eta','p_sticky','nx','cost_wedge','financing'))
     variants=[(p0,base,"Baseline","dot",.65),(p1,scen,"Scenario","solid",1)] if changed else [(p0,base,"Baseline","solid",1)]
     for par,eq,label,dash,opacity in variants:
         vals=[]
@@ -411,33 +496,20 @@ def draw_pc(base,scen,p0,p1,mini=False):
     return fig_style(fig,220 if mini else 360,mini=mini)
 
 
-def irf_chart(df,var,mini=False):
-    df=df.sort_values("horizon")
-    x=df.horizon.to_list()
-    fig=go.Figure()
-    fig.add_trace(go.Scatter(x=x+x[::-1],y=df.upper.to_list()+df.lower.to_list()[::-1],
-        mode="lines",line=dict(color="rgba(0,0,0,0)"),fill="toself",fillcolor="rgba(35,101,189,.15)",name="Confidence band",hoverinfo="skip"))
-    fig.add_trace(go.Scatter(x=x,y=df.response,name="IRF",mode="lines",line=dict(color=BLUE,width=2.5)))
-    fig.add_hline(y=0,line_width=1,line_dash="dash",line_color=PAL["axis"])
-    fig.update_xaxes(title=None if mini else "Horizon (periods)")
-    fig.update_yaxes(title=None if mini else var)
-    return fig_style(fig,96 if mini else 192,mini=mini)
-
-
-def placeholder_irf():
-    st.markdown('''<div class="boj-placeholder"><b>Awaiting empirical VAR results</b><br>
-        This panel is ready for Member 5’s estimated impulse responses. Once the IRF CSV is supplied, the response curves and confidence intervals will appear here. No artificial estimates are displayed.</div>''',unsafe_allow_html=True)
-
-
-baseline=get_baseline()
+if "baseline_kind" not in st.session_state:
+    st.session_state.baseline_kind="future"
+reference=get_reference(st.session_state.baseline_kind)
+baseline=reference.params
 if "shocks" not in st.session_state:
     st.session_state.shocks={"a1":0.,"a2":0.,"money":0.,"g":0.,"pi_e":0.,"beta":baseline.beta}
 
 
-def reset_shocks():
+def reset_shocks(kind):
+    st.session_state.baseline_kind=kind
+    params=get_reference(kind).params
     for key in st.session_state.shocks:
         # beta is a level (baseline 0.9975); every other shock is a change from zero.
-        reset_value=baseline.beta if key=="beta" else 0.0
+        reset_value=params.beta if key=="beta" else 0.0
         st.session_state.shocks[key]=reset_value
         st.session_state["shock_"+key]=reset_value
 
@@ -459,7 +531,16 @@ def shock_controls():
         extra={"format":"%.4f"} if key=="beta" else {}
         st.session_state.shocks[key]=st.slider(label,min_value=low,max_value=high,
             value=float(max(low,min(high,st.session_state.shocks[key]))),step=step,key="shock_"+key,**extra)
-    st.button("↺  Reset to Baseline",on_click=reset_shocks,use_container_width=True)
+    # Reset the sliders but keep the baseline that is currently active.
+    st.button("↺  Reset to Baseline",key="reset_baseline",on_click=reset_shocks,
+              args=(st.session_state.baseline_kind,),use_container_width=True)
+    st.caption("Or reset and switch the baseline:")
+    left,right=st.columns(2)
+    left.button("Historical",key="reset_historical",on_click=reset_shocks,
+                args=("historical",),use_container_width=True)
+    right.button("Future",key="reset_future",on_click=reset_shocks,
+                 args=("future",),use_container_width=True)
+    st.caption(f"Active: {reference.name} · {reference.coverage}")
 
 
 def baseline_parameter_table(p):
@@ -485,12 +566,7 @@ def baseline_parameter_table(p):
         rows+=f'<tr><td colspan="3" style="text-align:left;font-weight:750;color:{PAL["head"]};padding-top:11px;border-bottom:2px solid {PAL["line"]}">{title}</td></tr>'
         rows+="".join(f'<tr><td>{sym}</td><td style="color:{PAL["ink"]}">{name}</td><td>{val}</td></tr>' for sym,name,val in items)
     st.markdown(f'<table class="boj-table">{rows}</table>',unsafe_allow_html=True)
-    st.markdown(f'<div class="boj-note">{html.escape(BASELINE_LABEL)} · {html.escape(BASELINE_PERIOD)}</div>',unsafe_allow_html=True)
-
-
-def reset_var():
-    for key in ["v7_selected_shock","v7_horizon"]:
-        st.session_state.pop(key,None)
+    st.markdown(f'<div class="boj-note">{html.escape(reference.name)} · {html.escape(reference.coverage)}</div>',unsafe_allow_html=True)
 
 
 if "_pending_nav" in st.session_state:
@@ -498,7 +574,7 @@ if "_pending_nav" in st.session_state:
 
 with st.sidebar:
     st.markdown('<div class="boj-side-title">▧ &nbsp; Navigation</div>',unsafe_allow_html=True)
-    page=st.radio("Navigation",["Home (Overview)","Main Model — IS–LM","Policy Response & Dynamic Simulation"],label_visibility="collapsed",key="page_nav")
+    page=st.radio("Navigation",["Home (Overview)","Main Model — IS–LM","Historical Shocks","Possible Future Shocks"],label_visibility="collapsed",key="page_nav")
     with st.expander("Themes"):
         st.radio("Colour theme",THEME_OPTIONS,key="theme_choice",label_visibility="collapsed")
         st.caption("Applies to the whole app, including the charts.")
@@ -522,55 +598,51 @@ except (ValueError,OverflowError,ZeroDivisionError) as exc:
 if page.startswith("Home"):
     st.markdown('''<div class="boj-hero">
         <div class="boj-eyebrow">Welcome</div>
-        <div class="boj-hero-title">How does Japan’s economy respond to shocks and policy?</div>
-        <div class="boj-hero-text">This simulator pairs a two-period IS–LM model with partially sticky prices and
-        empirical evidence from a vector autoregression (VAR) on Japanese data. Change productivity, the money supply,
-        government spending, inflation expectations or the discount factor and watch output, interest rates and prices
-        adjust. Then compare how monetary and fiscal policy responses could play out over the following quarters.</div>
+        <div class="boj-hero-title">Explore how Japan’s economy responds to shocks and policy</div>
+        <div class="boj-hero-text">This simulator is built on a two-period IS–LM model with partially sticky prices,
+        calibrated to Japanese data. Shock the model once and read the new equilibrium, replay documented episodes from
+        Japan’s history against observed data, or build a path of future shocks and choose how policy responds: leave it
+        alone, set the money supply, the overnight rate or government spending, or let the solver find the policy size
+        that reaches a target.</div>
+        <div class="boj-hero-note">Every result comes from the same equilibrium solver. Each quarter is solved as its own
+        equilibrium, so these are scenario comparisons, not forecasts.</div>
         </div>''',unsafe_allow_html=True)
 
     st.markdown('<div class="boj-section">Where would you like to start?</div>',unsafe_allow_html=True)
-    nav_left,nav_right=st.columns(2,gap="medium")
-    with nav_left:
-        with st.container(border=True):
-            st.markdown('''<span class="boj-pill">EXPLORE</span>
-                <div class="boj-nav-title">Main Model — IS–LM</div>
-                <div class="boj-nav-tag">Shock the economy and see where the new equilibrium lands.</div>
-                <ul class="boj-nav-list">
-                <li>Six shock controls, including productivity, money and spending</li>
-                <li>IS–LM and Phillips-curve diagrams you can zoom into</li>
-                <li>Output, interest, prices, consumption, investment and labor</li></ul>''',unsafe_allow_html=True)
-            if st.button("Open IS–LM Simulator  →",use_container_width=True,type="primary",key="home_model"):
-                st.session_state["_pending_nav"]="Main Model — IS–LM"
-                st.rerun()
-    with nav_right:
-        with st.container(border=True):
-            st.markdown('''<span class="boj-pill">COMPARE</span>
-                <div class="boj-nav-title">Policy Response &amp; Dynamic Simulation</div>
-                <div class="boj-nav-tag">See how a shock unfolds over time, with and without a policy response.</div>
-                <ul class="boj-nav-list">
-                <li>Choose no intervention, a monetary rule or a fiscal change</li>
-                <li>Quarterly paths of up to 40 quarters for five key variables</li>
-                <li>Same shock controls built in; results download as CSV</li></ul>''',unsafe_allow_html=True)
-            if st.button("Open Policy Simulator  →",use_container_width=True,type="primary",key="home_var"):
-                st.session_state["_pending_nav"]="Policy Response & Dynamic Simulation"
+    st.caption("New here? Begin with the Main Model, then replay history, then look ahead. You can also jump straight to any page.")
+    destinations=[
+        ("home_model","Main Model — IS–LM","Step 1 · Learn","Shock the economy once and see where the new equilibrium lands.",
+         ["Six shock controls, from productivity to the discount factor",
+          "IS–LM and price-curve diagrams you can pan and zoom",
+          "Save the result as a baseline for later scenarios"],"Open the Main Model  →"),
+        ("home_history","Historical Shocks","Step 2 · Replay","Replay documented episodes and compare them with what actually happened.",
+         ["Choose the 2008 financial crisis or the 2014 oil-price decline",
+          "Compare with BOJ decisions and observed GDP, CPI and rates",
+          "Edit the shock sizes and try your own policy response"],"Open Historical Shocks  →"),
+        ("home_future","Possible Future Shocks","Step 3 · Look ahead","Build a shock path and choose how policy responds.",
+         ["Start from the 2024–2026 reference or a baseline you saved",
+          "Presets include AI adoption, an oil-price rise or a global recession",
+          "Set policy yourself, or let the solver hit a target"],"Open Possible Future Shocks  →"),
+    ]
+    for column,(key,label,step,tag,points,button) in zip(st.columns(3,gap="medium"),destinations):
+        with column, st.container(border=True):
+            bullets="".join(f"<li>{html.escape(p)}</li>" for p in points)
+            st.markdown(f'<span class="boj-nav-step">{html.escape(step)}</span><div class="boj-nav-title">{html.escape(label)}</div>'
+                        f'<div class="boj-nav-tag">{html.escape(tag)}</div><ul class="boj-nav-list">{bullets}</ul>',unsafe_allow_html=True)
+            if st.button(button,use_container_width=True,type="primary",key=key):
+                st.session_state["_pending_nav"]=label
                 st.rerun()
 
-    st.markdown('<div class="boj-section">How it works</div>',unsafe_allow_html=True)
-    s1,s2,s3=st.columns(3,gap="medium")
-    steps=[("1","Set a shock","Use the sliders in the IS–LM simulator to change productivity, money, spending, expectations or patience (β)."),
-           ("2","Read the new equilibrium","Compare the scenario with the baseline in the diagrams and the Scenario Results panel."),
-           ("3","Test a policy response","Open the policy simulator to see how the same shock evolves with a monetary or fiscal response.")]
-    for col,(num,title,text) in zip((s1,s2,s3),steps):
-        with col:
-            st.markdown(f'<div class="boj-step"><div class="boj-step-num">{num}</div><div class="boj-step-title">{title}</div><div class="boj-step-text">{text}</div></div>',unsafe_allow_html=True)
-
-    st.markdown('<div class="boj-section">Baseline at a glance</div>',unsafe_allow_html=True)
-    a,b,c=st.columns(3,gap="medium")
-    with a:kpi("Output (Y)",f"{eq0.y:.3f}","Model units","↗")
-    with b:kpi("Nominal interest (i)",f"{eq0.i*100:.2f}%","Baseline interest rate","▥")
-    with c:kpi("Price level (P)",f"{eq0.p*100:.2f}","Normalized price index","◇")
-    st.markdown(f'<div class="boj-note">{html.escape(BASELINE_LABEL)} · {html.escape(BASELINE_PERIOD)}</div>',unsafe_allow_html=True)
+    st.markdown('<div class="boj-section">How a scenario works</div>',unsafe_allow_html=True)
+    workflow=[("1","Pick a baseline","Japan’s 2024–2026 reference, a pre-event reference for history, or a scenario you saved."),
+              ("2","Add shocks","Change productivity, money, spending, expected inflation or β. Choose when each starts and how long it lasts."),
+              ("3","Choose a policy response","Do nothing, set the money supply, overnight rate or government purchases, or let the solver hit a target."),
+              ("4","Compare the results","See baseline, shock-only and policy paths side by side, inspect any quarter’s diagram and download the data.")]
+    for position,(column,(num,title,text)) in enumerate(zip(st.columns(4,gap="medium"),workflow)):
+        with column:
+            flow="" if position==len(workflow)-1 else " flow"
+            st.markdown(f'<div class="boj-step{flow}"><div class="boj-step-num">{num}</div><div class="boj-step-title">{title}</div><div class="boj-step-text">{text}</div></div>',unsafe_allow_html=True)
+    st.caption("The Historical and Future pages follow these four steps. The Main Model is the one-step version: set shocks, read the equilibrium, and optionally save it as a baseline.")
 
 elif page.startswith("Main"):
     with st.sidebar:
@@ -594,9 +666,22 @@ elif page.startswith("Main"):
     left,right=st.columns(2,gap="medium")
     with left:
         with st.container(border=True):
-            card_heading("IS–LM Diagram","Equilibrium in the goods and money markets",pill="IS–LM")
-            st.plotly_chart(draw_is_lm(eq0,eq1,baseline,par1),use_container_width=True,config=ZOOM_CONFIG)
-            st.caption(ZOOM_HINT)
+            head,switch=st.columns([5,4])
+            with head:
+                card_heading("IS–LM Diagram","Goods and money markets",pill="IS–LM",rule=False)
+            with switch:
+                diagram_view=st.radio("Diagram view",["Model","Liquidity trap"],horizontal=True,key="islm_view",
+                                      label_visibility="collapsed",help="Model: the structural IS–LM used for the results. "
+                                      "Liquidity trap: the same IS curve against an LM curve that is flat at the interest-rate floor.")
+            st.markdown('<div class="boj-card-rule"></div>',unsafe_allow_html=True)
+            if diagram_view=="Liquidity trap":
+                trap=liquidity_trap_view(eq0,eq1,baseline,par1)
+                st.plotly_chart(draw_is_lm_trap(eq0,eq1,baseline,par1,trap),use_container_width=True,config=ZOOM_CONFIG)
+                st.caption(ZOOM_HINT)
+                st.caption(liquidity_trap_note(trap,eq0,eq1))
+            else:
+                st.plotly_chart(draw_is_lm(eq0,eq1,baseline,par1),use_container_width=True,config=ZOOM_CONFIG)
+                st.caption(ZOOM_HINT)
     with right:
         with st.container(border=True):
             card_heading("Phillips Curve · Price Level","Price adjustment and current economic activity",pill="PRICE LEVEL")
@@ -623,133 +708,12 @@ elif page.startswith("Main"):
         st.latex(r"\frac{M^S}{P}=\frac{\lambda Y_1}{1+i},\quad r=i-\pi^e")
         st.latex(r"P=\frac{\mu P^S}{1-(1-\mu)\frac{\eta}{\eta-1}\frac{\chi c_1}{A_1-Y_1}}")
         st.caption("Maximum baseline equation residual: " + f"{max(abs(v) for v in baseline_checks(baseline,eq0).values()):.2e}")
-    st.markdown('''<div class="boj-note">Charting convention: LM holds each scenario’s equilibrium price fixed; PC holds the corresponding scenario’s investment/interest conditions fixed. Model equilibria are solved jointly. Current values are a temporary internally consistent demonstration, not calibrated Japanese estimates.</div>''',unsafe_allow_html=True)
+    st.markdown('''<div class="boj-note">Charting convention: LM holds each scenario’s equilibrium price fixed; PC holds the corresponding scenario’s investment/interest conditions fixed. Model equilibria are solved jointly. The selected period baseline is reverse-calibrated to average quarterly Japanese targets. Scenario changes are model results.</div>''',unsafe_allow_html=True)
 
-else:
-    page_title("Policy Response & Dynamic Simulation",
-               "Compare dynamic adjustments with and without monetary or fiscal intervention", "▥")
+    future_baseline_form(period_baseline(), par1, scenario_error)
 
-    with st.sidebar:
-        shock_controls()
+elif page=="Historical Shocks":
+    render_scenario("history",page_title,fig_style,draw_is_lm,draw_pc,ZOOM_CONFIG,trap=TRAP_TOOLS)
 
-    root = Path(__file__).parent
-    master_path = root / "BOJ_Master_Dataset.csv"
-    esri_path = root / "data" / "esri_investment_quarterly.csv"
-    try:
-        fitted_var = fit_four_var(str(master_path), str(esri_path))
-    except (ValueError, OSError, KeyError, TypeError, np.linalg.LinAlgError) as exc:
-        st.error(f"Could not estimate the four-variable VAR: {exc}")
-        st.info("Ensure BOJ_Master_Dataset.csv is in the GitHub root and data/esri_investment_quarterly.csv is uploaded. The page will not display invented dynamic paths.")
-        st.stop()
-
-    # beta is "active" when it differs from the baseline level; every other shock when it is nonzero.
-    active_shocks = {k:float(v) for k,v in st.session_state.shocks.items()
-                     if abs(float(v)-(baseline.beta if k=="beta" else 0.0))>1e-9}
-    st.markdown('<div class="boj-section">1 &nbsp; Initial Economic Shock</div>',unsafe_allow_html=True)
-    with st.container(border=True):
-        if active_shocks:
-            readable={"a1":"Current productivity (A₁)","a2":"Future productivity (A₂)",
-                      "money":"Money supply (Mˢ)","g":"Government spending (G)",
-                      "pi_e":"Expected inflation (πᵉ)","beta":"Discount factor (β)"}
-            def shock_text(k,v):
-                if k=="beta": return f"**{readable[k]}: {v:.4f}** (baseline {baseline.beta:.4f})"
-                return f"**{readable[k]}: {v:+g}{' pp' if k=='pi_e' else '%'}**"
-            st.markdown(" &nbsp; · &nbsp; ".join(shock_text(k,v) for k,v in active_shocks.items()))
-            st.caption("Adjust these with the Economic Shock Controls in the sidebar.")
-        else:
-            st.info("No external shock is selected. Use the Economic Shock Controls in the sidebar to set one.")
-
-    st.markdown('<div class="boj-section">2 &nbsp; Policy Response</div>',unsafe_allow_html=True)
-    with st.container(border=True):
-        policy = st.radio("Policy scenario",
-                          ["No additional intervention", "Monetary Policy — Inflation Targeting", "Fiscal Policy — Government Spending"],
-                          horizontal=True,key="policy_mode")
-        mode={"No additional intervention":"none",
-              "Monetary Policy — Inflation Targeting":"monetary",
-              "Fiscal Policy — Government Spending":"fiscal"}[policy]
-        inflation_target=2.0
-        strength="Standard"
-        fiscal_change=5.0
-        if mode=="monetary":
-            a,b=st.columns([1.15,1],gap="large")
-            with a:
-                inflation_target=st.slider("Annual inflation target (%)",min_value=0.0,max_value=4.0,
-                                            value=2.0,step=.25,key="policy_infl_target")
-                st.caption("Reference BOJ target: 2% year-on-year CPI inflation. This is the target, not a manually selected rate change.")
-            with b:
-                strength=st.radio("Inflation-feedback strength",["Gradual","Standard","Strong"],
-                                  horizontal=True,key="policy_strength")
-                st.caption("Illustrative feedback coefficients: 10 / 25 / 40 bp per 1 pp inflation gap, capped at 25 bp TOTAL absolute interventions over the horizon; not BOJ estimates.")
-        elif mode=="fiscal":
-            fiscal_change=st.slider("Government spending change relative to shocked baseline (%)",
-                                    min_value=-20.0,max_value=20.0,value=5.0,step=1.0,key="policy_fiscal_g")
-            st.caption("Fiscal policy is modeled as a persistent change in G, solved through the structural equations; it is NOT a fiscal VAR IRF.")
-        else:
-            st.caption("No additional discretionary policy innovation after the external shock. Endogenous interest rates may still change.")
-
-    horizon=st.select_slider("Forecast horizon (quarters)",options=list(range(4,41)),
-                             value=20,key="policy_horizon")
-    try:
-        result=simulate(baseline,st.session_state.shocks,fitted_var,horizon=horizon,
-                        policy=mode,inflation_target=inflation_target,
-                        response_strength=strength,fiscal_change=fiscal_change,
-                        productivity_path="Permanent")
-    except (ValueError,ZeroDivisionError,OverflowError,FloatingPointError,KeyError) as exc:
-        st.error(f"Could not simulate the scenario: {exc}")
-        st.info("Try reducing the initial shock or fiscal spending change.")
-        st.stop()
-
-    df0=result['no']
-    df1=result['with']
-    c1,c2,c3=st.columns(3,gap="medium")
-    with c1:kpi("Horizon",f"{horizon} Q","Estimated 4-variable VAR: 0–40 Q","▦")
-    with c2:kpi("GDP effect · no policy",f"{df0.Y.iloc[-1]:+.2f}%",f"At quarter {horizon}","↗")
-    with c3:kpi("GDP effect · with policy",f"{df1.Y.iloc[-1]:+.2f}%",f"At quarter {horizon}","▥")
-
-    for j in range(0,len(VARIABLES),2):
-        columns=st.columns(2,gap="medium")
-        for col,key in zip(columns,VARIABLES[j:j+2]):
-            with col:
-                with st.container(border=True):
-                    card_heading(LABELS[key],UNITS[key],pill=key)
-                    fig=go.Figure()
-                    fig.add_hline(y=0,line_color=PAL["zero"],line_width=1,line_dash="dot")
-                    fig.add_trace(go.Scatter(x=df0.horizon,y=df0[key],mode="lines",
-                        line=dict(color=PAL["no_policy"],width=2.5),name="No additional intervention"))
-                    if mode!="none":
-                        fig.add_trace(go.Scatter(x=df1.horizon,y=df1[key],mode="lines",
-                            line=dict(color=PAL["with_policy"],width=3),name="With policy response"))
-                    fig.update_layout(height=270,margin=dict(l=14,r=12,t=10,b=30),
-                        template=PAL["template"],paper_bgcolor=PAL["surface"],plot_bgcolor=PAL["surface"],font=dict(color=PAL["policy_text"]),
-                        legend=dict(orientation="h",y=-.27,x=0,font=dict(size=10,color=PAL["policy_text"])),
-                        xaxis=dict(title="Quarters after shock",dtick=2,showgrid=False,tickfont=dict(color=PAL["policy_text"]),
-                                   title_font=dict(color=PAL["policy_text"]),linecolor=PAL["axis"]),
-                        yaxis=dict(title=UNITS[key],gridcolor=PAL["policy_grid"],hoverformat=".3f",tickfont=dict(color=PAL["policy_text"]),
-                                   title_font=dict(color=PAL["policy_text"]),linecolor=PAL["axis"]),
-                        hovermode="x unified",hoverlabel=HOVERLABEL,
-                        modebar=dict(bgcolor="rgba(0,0,0,0)",color=PAL["axis"],activecolor=PAL["is_curve"]))
-                    st.plotly_chart(fig,use_container_width=True,config={"displayModeBar":False},key=f"policy_chart_{key}")
-
-    st.markdown('<div class="boj-section">3 &nbsp; Policy Comparison</div>',unsafe_allow_html=True)
-    comparison=[]
-    for key in VARIABLES:
-        a=df0[key].to_numpy()
-        b=df1[key].to_numpy()
-        comparison.append({"Variable":LABELS[key],"Unit":UNITS[key],
-            "No policy · final Q":round(float(a[-1]),4),
-            "With policy · final Q":round(float(b[-1]),4),
-            "Policy difference":round(float(b[-1]-a[-1]),4),
-            "No policy · peak abs":round(float(a[np.argmax(np.abs(a))]),4),
-            "With policy · peak abs":round(float(b[np.argmax(np.abs(b))]),4)})
-    st.dataframe(pd.DataFrame(comparison),hide_index=True,use_container_width=True)
-    if mode=="monetary":
-        with st.expander("Endogenous monetary policy innovations (bp per quarter)"):
-            st.dataframe(pd.DataFrame({"Quarter":range(horizon+1),
-                "Monetary innovation (bp)":np.round(result['innovations_bp'],3)}),
-                hide_index=True,use_container_width=True)
-    export=pd.DataFrame({"Quarter":df0.horizon})
-    for key in VARIABLES:
-        export[f"{key}_no_policy"] = df0[key]
-        export[f"{key}_with_policy"] = df1[key]
-    st.download_button("Download scenario comparison (CSV)",export.to_csv(index=False).encode("utf-8"),
-                       file_name="boj_policy_scenario_comparison.csv",mime="text/csv")
+elif page=="Possible Future Shocks":
+    render_scenario("future",page_title,fig_style,draw_is_lm,draw_pc,ZOOM_CONFIG,trap=TRAP_TOOLS)
